@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgriShop Pro — เข้าสู่ระบบ</title>
+<?!= include('style'); ?>
+</head>
+<body>
+
+<div class="login-page">
+
+  <!-- Background decorations -->
+  <div class="login-bg-decoration">
+    <div class="circle" style="width:600px;height:600px;top:-200px;right:-200px;"></div>
+    <div class="circle" style="width:400px;height:400px;bottom:-150px;left:-100px;"></div>
+    <div class="circle" style="width:200px;height:200px;top:50%;left:30%;"></div>
+  </div>
+
+  <div class="login-card">
+    <!-- Logo -->
+    <div class="login-logo">
+      <div class="login-logo-icon">🌾</div>
+      <div class="login-title">AgriShop Pro</div>
+      <div class="login-sub">ระบบบริหารร้านสินค้าเกษตร v2.0 · Supabase Edition</div>
+    </div>
+
+    <!-- Error / Info -->
+    <div class="login-error" id="loginError"></div>
+
+    <!-- Form -->
+    <div class="login-form">
+      <div class="form-group">
+        <label>ชื่อผู้ใช้งาน</label>
+        <input
+          type="text"
+          id="loginUser"
+          placeholder="กรอก username"
+          autocomplete="username"
+          onkeydown="if(event.key==='Enter')document.getElementById('loginPass').focus()"
+        >
+      </div>
+      <div class="form-group">
+        <label>รหัสผ่าน</label>
+        <input
+          type="password"
+          id="loginPass"
+          placeholder="กรอก password"
+          autocomplete="current-password"
+          onkeydown="if(event.key==='Enter')doLogin()"
+        >
+      </div>
+      <button class="login-btn" id="loginBtn" onclick="doLogin()">
+        🔐 เข้าสู่ระบบ
+      </button>
+    </div>
+
+    <div class="login-hint">
+      ยินดีต้อนรับ · AgriShop Pro Supabase Edition<br>
+      <small style="opacity:0.6">(Developer: Bodin Chobboon)</small>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  // ─── Web App URL (เหมือนเดิม — GAS endpoint) ─────────────
+  const GAS_URL = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
+  // ────────────────────────────────────────────────────────
+
+  async function doLogin() {
+    const username = document.getElementById('loginUser').value.trim();
+    const password = document.getElementById('loginPass').value;
+    const errEl    = document.getElementById('loginError');
+    const btn      = document.getElementById('loginBtn');
+
+    errEl.classList.remove('show');
+    if (!username || !password) {
+      errEl.textContent = '⚠️ กรุณากรอก username และ password';
+      errEl.classList.add('show');
+      return;
+    }
+
+    btn.disabled    = true;
+    btn.textContent = '⏳ กำลังตรวจสอบ...';
+
+    try {
+      const res = await fetch(GAS_URL, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'login', username, password }),
+      });
+      const data = await res.json();
+
+      if (data.success) {
+        // บันทึก session (user object จาก Supabase)
+        try { sessionStorage.setItem('agri_user', JSON.stringify(data.user)); } catch(_) {}
+        window.location.href = GAS_URL + '?page=app';
+      } else {
+        errEl.textContent = '❌ ' + (data.message || 'เข้าสู่ระบบไม่สำเร็จ');
+        errEl.classList.add('show');
+        btn.disabled    = false;
+        btn.textContent = '🔐 เข้าสู่ระบบ';
+      }
+    } catch (e) {
+      errEl.textContent = '❌ เชื่อมต่อ server ล้มเหลว: ' + e.message;
+      errEl.classList.add('show');
+      btn.disabled    = false;
+      btn.textContent = '🔐 เข้าสู่ระบบ';
+    }
+  }
+
+  window.onload = () => document.getElementById('loginUser').focus();
+</script>
+
+</body>
+</html>

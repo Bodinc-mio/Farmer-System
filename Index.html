@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AgriShop Pro — ระบบร้านเกษตร</title>
+<?!= include('style'); ?>
+<style>
+/* ── Member form extra styles ── */
+.form-section-title {
+  font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--green); margin: 18px 0 10px; padding-bottom: 6px;
+  border-bottom: 1px solid var(--border2);
+}
+.form-row-3 { grid-template-columns: 1fr 1fr 1fr !important; }
+.id-input { font-family: var(--mono,monospace); letter-spacing: .12em; }
+.gps-status-box {
+  margin-top: 8px; padding: 8px 12px; border-radius: 8px;
+  background: var(--bg2); font-size: 12px; min-height: 32px;
+  color: var(--text2); line-height: 1.5;
+}
+.plot-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 12px;
+  background: var(--green); color: #fff; font-size: 11px; font-weight: 700;
+}
+/* national ID mask hint */
+.hint { font-size: 10px; color: var(--text3); margin-top: 3px; }
+</style>
+</head>
+<body>
+<div class="toast-container" id="toastContainer"></div>
+
+<div class="app-shell">
+
+  <!-- ════ SIDEBAR ════ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-logo">
+      <div class="logo-icon-wrap">🌾</div>
+      <div class="logo-text">
+        <div class="logo-name">AgriShop Pro</div>
+        <div class="logo-version">v3.0 · Supabase Edition</div>
+      </div>
+    </div>
+    <div class="sidebar-user">
+      <div class="user-avatar" id="sidebarUserAvatar">A</div>
+      <div>
+        <div class="user-name" id="sidebarUserName">กำลังโหลด...</div>
+        <div class="user-role" id="sidebarUserRole">—</div>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section">หลัก</div>
+      <div class="nav-item active" id="nav-dashboard" onclick="navigate('dashboard')"><span class="nav-icon">📊</span> แดชบอร์ด</div>
+      <div class="nav-item" id="nav-pos" onclick="navigate('pos')"><span class="nav-icon">🛒</span> ขายสินค้า (POS)</div>
+      <div class="nav-section">จัดการข้อมูล</div>
+      <div class="nav-item" id="nav-members" onclick="navigate('members')"><span class="nav-icon">👥</span> จัดการสมาชิก</div>
+      <div class="nav-item" id="nav-products" onclick="navigate('products')"><span class="nav-icon">🌿</span> จัดการสินค้า</div>
+      <div class="nav-item" id="nav-orders" onclick="navigate('orders')"><span class="nav-icon">📋</span> ประวัติออเดอร์</div>
+      <div class="nav-section">ไฟล์ & เอกสาร</div>
+      <div class="nav-item" id="nav-files" onclick="navigate('files')"><span class="nav-icon">📂</span> จัดการไฟล์</div>
+    </nav>
+    <div class="sidebar-footer">
+      <button class="btn-logout" onclick="logout()">🚪 ออกจากระบบ</button>
+    </div>
+  </aside>
+
+  <!-- ════ MAIN ════ -->
+  <main class="main-content">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="page-title" id="pageTitle">แดชบอร์ด</div>
+        <div class="page-sub"   id="pageSub">ภาพรวมระบบ</div>
+      </div>
+      <div class="topbar-right">
+        <button class="btn btn-secondary btn-sm" onclick="navigate('files')">📂 ไฟล์</button>
+        <button class="btn btn-primary btn-sm"   onclick="navigate('pos')">🛒 ขายสินค้า</button>
+      </div>
+    </header>
+
+    <div class="page-content">
+
+      <!-- ══ DASHBOARD ══ -->
+      <div class="page active" id="page-dashboard">
+        <div class="stat-grid" id="statsGrid"><div class="loading-state"><div class="spinner"></div> กำลังโหลด...</div></div>
+        <div class="section-grid-2">
+          <div class="panel"><div class="panel-header"><div class="panel-title">📈 ยอดขาย 7 วันล่าสุด</div></div><div style="padding:18px 16px 10px"><div class="chart-bars-wrap" id="chartBars"></div></div></div>
+          <div class="panel"><div class="panel-header"><div class="panel-title">⚠️ สินค้าใกล้หมด (≤5)</div></div><div id="lowStockList"></div></div>
+        </div>
+        <div class="panel"><div class="panel-header"><div class="panel-title">🏅 ระดับสมาชิก</div></div><div id="memberLevels"></div></div>
+      </div>
+
+      <!-- ══ POS ══ -->
+      <div class="page" id="page-pos">
+        <div class="pos-layout">
+          <div>
+            <div class="pos-filter-bar">
+              <div class="search-wrap"><span class="search-icon">🔍</span><input type="text" id="posSearch" placeholder="ค้นหาสินค้า..." oninput="filterPosProducts()"></div>
+              <select id="posCatSel" class="btn btn-secondary btn-sm" onchange="filterPosProducts()">
+                <option value="">ทุกหมวด</option><option value="ปุ๋ย">🧪 ปุ๋ย</option>
+                <option value="ยาฆ่าแมลง">🪲 ยาฆ่าแมลง</option><option value="เมล็ดพันธุ์">🌱 เมล็ดพันธุ์</option>
+                <option value="อุปกรณ์">🔧 อุปกรณ์</option><option value="อื่นๆ">📦 อื่นๆ</option>
+              </select>
+            </div>
+            <div class="prod-grid" id="posProducts"><div class="loading-state" style="grid-column:1/-1"><div class="spinner"></div></div></div>
+          </div>
+          <div class="cart-panel">
+            <div class="cart-header"><div class="cart-title">🛒 ตะกร้าสินค้า</div><div class="cart-member-label" id="cartMemberLabel">ลูกค้าทั่วไป</div></div>
+            <div class="cart-items-wrap" id="cartItemsWrap"><div class="empty-state"><div class="empty-icon">🛒</div><div class="empty-text">ยังไม่มีสินค้า</div></div></div>
+            <div class="cart-footer">
+              <div class="cart-row"><span>จำนวนรายการ</span><span id="cartCount">0 รายการ</span></div>
+              <div class="cart-row total-row"><span>ยอดรวม</span><span id="cartTotal">฿0.00</span></div>
+              <span class="cart-select-label">สมาชิก</span><select id="posMemberSel" class="cart-select"></select>
+              <span class="cart-select-label">วิธีชำระเงิน</span>
+              <select id="posPaySel" class="cart-select"><option>เงินสด</option><option>โอนเงิน</option><option>บัตรเครดิต</option><option>QR Code</option></select>
+              <div class="cart-btn-row"><button class="btn btn-secondary" style="flex:1" onclick="clearCart()">🗑️ ล้าง</button><button class="btn btn-primary" id="checkoutBtn" style="flex:2" onclick="checkout()">✅ ชำระเงิน</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══ MEMBERS ══ -->
+      <div class="page" id="page-members">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">👥 รายชื่อสมาชิกเกษตรกร</div>
+            <div class="panel-actions">
+              <div class="search-wrap"><span class="search-icon">🔍</span><input type="text" id="memberSearch" placeholder="ค้นหาชื่อ, เลขบัตร, จังหวัด..." oninput="filterMembers()"></div>
+              <button class="btn btn-primary btn-sm" onclick="openAddMember()">➕ เพิ่มสมาชิก</button>
+            </div>
+          </div>
+          <div id="membersTableWrap"><div class="loading-state"><div class="spinner"></div> กำลังโหลด...</div></div>
+        </div>
+      </div>
+
+      <!-- ══ PRODUCTS ══ -->
+      <div class="page" id="page-products">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">🌿 รายการสินค้าทั้งหมด</div>
+            <div class="panel-actions">
+              <div class="search-wrap"><span class="search-icon">🔍</span><input type="text" id="productSearch" placeholder="ค้นหาสินค้า..." oninput="filterProducts()"></div>
+              <button class="btn btn-primary btn-sm" onclick="openAddProduct()">➕ เพิ่มสินค้า</button>
+            </div>
+          </div>
+          <div id="productsTableWrap"><div class="loading-state"><div class="spinner"></div></div></div>
+        </div>
+      </div>
+
+      <!-- ══ ORDERS ══ -->
+      <div class="page" id="page-orders">
+        <div class="panel">
+          <div class="panel-header"><div class="panel-title">📋 ประวัติออเดอร์ทั้งหมด</div></div>
+          <div id="ordersTableWrap"><div class="loading-state"><div class="spinner"></div></div></div>
+        </div>
+      </div>
+
+      <!-- ══ FILES ══ -->
+      <div class="page" id="page-files">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title">📂 จัดการไฟล์ — Google Drive</div>
+            <div class="panel-actions">
+              <select id="fileTypeFilter" class="btn btn-secondary btn-sm" onchange="filterFiles()">
+                <option value="">ทุกประเภท</option><option value="pdf">📄 PDF</option>
+                <option value="image">🖼️ รูปภาพ</option><option value="excel">📊 Excel</option>
+              </select>
+              <div class="search-wrap"><span class="search-icon">🔍</span><input type="text" id="fileSearch" placeholder="ค้นหา..." oninput="filterFiles()"></div>
+              <button class="btn btn-primary btn-sm" onclick="openUploadModal()">📤 อัปโหลดไฟล์</button>
+            </div>
+          </div>
+          <div id="filesTableWrap"><div class="loading-state"><div class="spinner"></div></div></div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+
+<!-- ══════════════════════════════════════════════════════════
+     MODALS
+     ══════════════════════════════════════════════════════════ -->
+
+<!-- ══ MEMBER MODAL (ครบถ้วน) ══ -->
+<div class="modal-overlay" id="memberModal">
+  <div class="modal" style="max-width:720px">
+    <div class="modal-header">
+      <div class="modal-title" id="memberFormTitle">เพิ่มสมาชิกใหม่</div>
+      <button class="modal-close" onclick="closeModal('memberModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="mfID">
+
+      <!-- ─── ส่วนที่ 1: ข้อมูลส่วนตัว ─── -->
+      <div class="form-section-title">👤 ข้อมูลส่วนตัว</div>
+      <div class="form-grid">
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>ชื่อ *</label>
+            <input type="text" id="mfFirstName" placeholder="ชื่อ">
+          </div>
+          <div class="form-group">
+            <label>นามสกุล *</label>
+            <input type="text" id="mfLastName" placeholder="นามสกุล">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>เลขบัตรประชาชน (13 หลัก)</label>
+          <input type="text" id="mfNationalID" class="id-input" placeholder="X-XXXX-XXXXX-XX-X" maxlength="13" oninput="this.value=this.value.replace(/\D/g,'')">
+          <div class="hint">กรอกเฉพาะตัวเลข 13 หลัก ไม่ต้องใส่ขีด</div>
+        </div>
+
+        <div class="form-grid form-row-3">
+          <div class="form-group">
+            <label>เพศ</label>
+            <select id="mfGender">
+              <option value="ชาย">ชาย</option>
+              <option value="หญิง">หญิง</option>
+              <option value="ไม่ระบุ">ไม่ระบุ</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>อายุ (ปี)</label>
+            <input type="number" id="mfAge" placeholder="25" min="1" max="120">
+          </div>
+          <div class="form-group">
+            <label>เบอร์โทรศัพท์ *</label>
+            <input type="text" id="mfPhone" placeholder="08X-XXX-XXXX">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>อีเมล</label>
+          <input type="email" id="mfEmail" placeholder="email@example.com">
+        </div>
+      </div>
+
+      <!-- ─── ส่วนที่ 2: ที่อยู่ ─── -->
+      <div class="form-section-title">🏠 ที่อยู่</div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label>บ้านเลขที่ / หมู่ / ถนน / ซอย</label>
+          <input type="text" id="mfAddressDetail" placeholder="เช่น 123 หมู่ 4 ถ.มิตรภาพ">
+        </div>
+        <div class="form-grid form-row-3">
+          <div class="form-group">
+            <label>ตำบล / แขวง</label>
+            <input type="text" id="mfSubdistrict" placeholder="ตำบล...">
+          </div>
+          <div class="form-group">
+            <label>อำเภอ / เขต</label>
+            <input type="text" id="mfDistrict" placeholder="อำเภอ...">
+          </div>
+          <div class="form-group">
+            <label>จังหวัด</label>
+            <select id="mfProvince">
+              <option value="">— เลือกจังหวัด —</option>
+              <option>กรุงเทพมหานคร</option><option>กระบี่</option><option>กาญจนบุรี</option>
+              <option>กาฬสินธุ์</option><option>กำแพงเพชร</option><option>ขอนแก่น</option>
+              <option>จันทบุรี</option><option>ฉะเชิงเทรา</option><option>ชลบุรี</option>
+              <option>ชัยนาท</option><option>ชัยภูมิ</option><option>ชุมพร</option>
+              <option>เชียงราย</option><option>เชียงใหม่</option><option>ตรัง</option>
+              <option>ตราด</option><option>ตาก</option><option>นครนายก</option>
+              <option>นครปฐม</option><option>นครพนม</option><option>นครราชสีมา</option>
+              <option>นครศรีธรรมราช</option><option>นครสวรรค์</option><option>นนทบุรี</option>
+              <option>นราธิวาส</option><option>น่าน</option><option>บึงกาฬ</option>
+              <option>บุรีรัมย์</option><option>ปทุมธานี</option><option>ประจวบคีรีขันธ์</option>
+              <option>ปราจีนบุรี</option><option>ปัตตานี</option><option>พระนครศรีอยุธยา</option>
+              <option>พะเยา</option><option>พังงา</option><option>พัทลุง</option>
+              <option>พิจิตร</option><option>พิษณุโลก</option><option>เพชรบุรี</option>
+              <option>เพชรบูรณ์</option><option>แพร่</option><option>ภูเก็ต</option>
+              <option>มหาสารคาม</option><option>มุกดาหาร</option><option>แม่ฮ่องสอน</option>
+              <option>ยโสธร</option><option>ยะลา</option><option>ร้อยเอ็ด</option>
+              <option>ระนอง</option><option>ระยอง</option><option>ราชบุรี</option>
+              <option>ลพบุรี</option><option>ลำปาง</option><option>ลำพูน</option>
+              <option>เลย</option><option>ศรีสะเกษ</option><option>สกลนคร</option>
+              <option>สงขลา</option><option>สตูล</option><option>สมุทรปราการ</option>
+              <option>สมุทรสงคราม</option><option>สมุทรสาคร</option><option>สระแก้ว</option>
+              <option>สระบุรี</option><option>สิงห์บุรี</option><option>สุโขทัย</option>
+              <option>สุพรรณบุรี</option><option>สุราษฎร์ธานี</option><option>สุรินทร์</option>
+              <option>หนองคาย</option><option>หนองบัวลำภู</option><option>อ่างทอง</option>
+              <option>อำนาจเจริญ</option><option>อุดรธานี</option><option>อุตรดิตถ์</option>
+              <option>อุทัยธานี</option><option>อุบลราชธานี</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- ─── ส่วนที่ 3: ข้อมูลการเกษตร ─── -->
+      <div class="form-section-title">🌾 ข้อมูลการเกษตร</div>
+      <div class="form-grid">
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>กลุ่มพืชที่ปลูกหลัก</label>
+            <select id="mfCropGroup">
+              <option value="">— เลือกกลุ่มพืช —</option>
+              <option>ข้าว</option><option>อ้อย</option><option>มันสำปะหลัง</option>
+              <option>ข้าวโพด</option><option>ยางพารา</option><option>ปาล์มน้ำมัน</option>
+              <option>ผักและผลไม้</option><option>ไม้ผล</option><option>พืชสมุนไพร</option>
+              <option>อื่นๆ</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>จำนวนไร่รวมทั้งหมด</label>
+            <input type="number" id="mfTotalRai" placeholder="0" min="0" step="0.25">
+            <div class="hint">รวมทุกแปลง (ไร่)</div>
+          </div>
+        </div>
+        <div class="hint" style="padding:8px 12px;background:var(--bg2);border-radius:8px;color:var(--text2)">
+          💡 หลังบันทึกสมาชิกแล้ว กด 🗺️ เพื่อเพิ่มแปลงเพาะปลูกพร้อม GPS แต่ละแปลงแยกกัน
+        </div>
+      </div>
+
+      <!-- ─── ส่วนที่ 4: ระบบสมาชิก ─── -->
+      <div class="form-section-title">🏅 ระบบสมาชิก</div>
+      <div class="form-grid">
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>คะแนนสะสม</label>
+            <input type="number" id="mfPoints" value="0" min="0">
+          </div>
+          <div class="form-group">
+            <label>สถานะ</label>
+            <select id="mfStatus">
+              <option value="Active">✅ Active</option>
+              <option value="Inactive">⛔ Inactive</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /modal-body -->
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('memberModal')">ยกเลิก</button>
+      <button class="btn btn-primary" id="memberSaveBtn" onclick="saveMember()">💾 บันทึกสมาชิก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ PLOTS MODAL (แปลงเพาะปลูก) ══ -->
+<div class="modal-overlay" id="plotsModal">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <div class="modal-title" id="plotsModalTitle">🗺️ แปลงเพาะปลูก</div>
+      <button class="modal-close" onclick="closeModal('plotsModal')">✕</button>
+    </div>
+    <div class="modal-body" id="plotsContent" style="padding:0"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('plotsModal')">ปิด</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ PLOT FORM MODAL ══ -->
+<div class="modal-overlay" id="plotFormModal">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-header">
+      <div class="modal-title" id="plotFormTitle">เพิ่มแปลงใหม่</div>
+      <button class="modal-close" onclick="closeModal('plotFormModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="pfPlotID">
+      <div class="form-grid">
+
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>ลำดับแปลง *</label>
+            <input type="number" id="pfPlotNo" placeholder="1" min="1">
+          </div>
+          <div class="form-group">
+            <label>ชื่อแปลง</label>
+            <input type="text" id="pfPlotName" placeholder="เช่น แปลงหน้าบ้าน, แปลงโน้น">
+          </div>
+        </div>
+
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>ขนาดแปลง (ไร่)</label>
+            <input type="number" id="pfAreaRai" placeholder="0" min="0" step="0.25">
+          </div>
+          <div class="form-group">
+            <label>พืชที่ปลูกในแปลงนี้</label>
+            <input type="text" id="pfCropType" placeholder="เช่น ข้าวหอมมะลิ, มันสำปะหลัง">
+          </div>
+        </div>
+
+        <!-- GPS Section -->
+        <div class="form-section-title">📍 GPS Coordinates</div>
+
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="getMyGPS()" style="white-space:nowrap">
+            📡 ระบุพิกัดอัตโนมัติ
+          </button>
+          <span style="font-size:11px;color:var(--text3)">หรือกรอกพิกัดด้วยตนเอง</span>
+        </div>
+
+        <div class="form-grid form-row-2">
+          <div class="form-group">
+            <label>Latitude (ละติจูด)</label>
+            <input type="number" id="pfGpsLat" placeholder="เช่น 14.078900" step="0.0000001">
+          </div>
+          <div class="form-group">
+            <label>Longitude (ลองจิจูด)</label>
+            <input type="number" id="pfGpsLng" placeholder="เช่น 100.643900" step="0.0000001">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>GPS Label (ชื่อจุดที่ตั้ง)</label>
+          <input type="text" id="pfGpsLabel" placeholder="เช่น มุมเหนือแปลง, ประตูทางเข้า">
+        </div>
+
+        <div class="gps-status-box" id="gpsStatus"></div>
+
+        <div class="form-group">
+          <label>หมายเหตุ</label>
+          <textarea id="pfPlotNote" placeholder="รายละเอียดเพิ่มเติม..." style="height:60px"></textarea>
+        </div>
+
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('plotFormModal')">ยกเลิก</button>
+      <button class="btn btn-primary" id="plotSaveBtn" onclick="savePlot()">💾 บันทึกแปลง</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ PRODUCT MODAL ══ -->
+<div class="modal-overlay" id="productModal">
+  <div class="modal">
+    <div class="modal-header"><div class="modal-title" id="productFormTitle">เพิ่มสินค้าใหม่</div><button class="modal-close" onclick="closeModal('productModal')">✕</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="pfID">
+      <div class="form-grid">
+        <div class="form-group"><label>ชื่อสินค้า *</label><input type="text" id="pfName" placeholder="ชื่อสินค้า"></div>
+        <div class="form-grid form-row-2">
+          <div class="form-group"><label>หมวดหมู่ *</label><select id="pfCat"><option>ปุ๋ย</option><option>ยาฆ่าแมลง</option><option>เมล็ดพันธุ์</option><option>อุปกรณ์</option><option>อื่นๆ</option></select></div>
+          <div class="form-group"><label>หน่วย *</label><input type="text" id="pfUnit" placeholder="กก., ลิตร, ถุง..."></div>
+        </div>
+        <div class="form-grid form-row-2">
+          <div class="form-group"><label>ราคา (บาท) *</label><input type="number" id="pfPrice" placeholder="0.00" min="0" step="0.01"></div>
+          <div class="form-group"><label>สต็อก *</label><input type="number" id="pfStock" placeholder="0" min="0"></div>
+        </div>
+        <div class="form-group"><label>รายละเอียด</label><textarea id="pfDesc" placeholder="รายละเอียด..."></textarea></div>
+        <div class="form-group"><label>สถานะ</label><select id="pfStatus"><option value="Active">✅ Active</option><option value="Inactive">⛔ Inactive</option></select></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal('productModal')">ยกเลิก</button>
+      <button class="btn btn-primary" id="productSaveBtn" onclick="saveProduct()">💾 บันทึก</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ ORDER DETAIL MODAL ══ -->
+<div class="modal-overlay" id="orderDetailModal">
+  <div class="modal modal-lg"><div class="modal-header"><div class="modal-title" id="orderDetailTitle">รายละเอียดออเดอร์</div><button class="modal-close" onclick="closeModal('orderDetailModal')">✕</button></div><div class="modal-body" id="orderDetailBody"></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('orderDetailModal')">ปิด</button></div></div>
+</div>
+
+<!-- ══ RECEIPT MODAL ══ -->
+<div class="modal-overlay" id="receiptModal">
+  <div class="modal modal-sm"><div class="modal-header"><div class="modal-title">🧾 ใบเสร็จรับเงิน</div><button class="modal-close" onclick="closeModal('receiptModal')">✕</button></div><div class="modal-body" id="receiptContent"></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('receiptModal')">ปิด</button><button class="btn btn-primary" onclick="printReceipt()">🖨️ พิมพ์</button></div></div>
+</div>
+
+<!-- ══ UPLOAD FILE MODAL ══ -->
+<div class="modal-overlay" id="uploadModal">
+  <div class="modal"><div class="modal-header"><div class="modal-title" id="uploadModalTitle">📤 อัปโหลดไฟล์</div><button class="modal-close" onclick="closeModal('uploadModal')">✕</button></div>
+  <div class="modal-body">
+    <div class="form-grid">
+      <div class="form-group"><label>เลือกไฟล์ * <small style="color:var(--text3)">(PDF, รูปภาพ, Excel)</small></label>
+        <input type="file" id="uploadFile" accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.xls,.xlsx" onchange="previewUploadFile()" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);width:100%;box-sizing:border-box">
+        <div id="uploadPreview" style="margin-top:8px"></div></div>
+      <div class="form-group"><label>ระบุสมาชิก (ถ้ามี)</label>
+        <select id="uploadMemberSel" style="background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px 12px;color:var(--text);width:100%;outline:none"><option value="">— ไม่ระบุสมาชิก —</option></select></div>
+    </div>
+  </div>
+  <div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('uploadModal')">ยกเลิก</button><button class="btn btn-primary" id="uploadBtn" onclick="doUploadFile()">📤 อัปโหลด</button></div></div>
+</div>
+
+<!-- ══ MEMBER FILES MODAL ══ -->
+<div class="modal-overlay" id="memberFilesModal">
+  <div class="modal modal-lg"><div class="modal-header"><div class="modal-title" id="memberFilesTitle">📂 ไฟล์สมาชิก</div><button class="modal-close" onclick="closeModal('memberFilesModal')">✕</button></div><div class="modal-body" id="memberFilesContent"></div><div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal('memberFilesModal')">ปิด</button><button class="btn btn-primary" id="memberFilesUploadBtn">📤 อัปโหลดไฟล์</button></div></div>
+</div>
+
+
+<!-- ══ CONFIG + JS ══ -->
+<script>
+  window.GAS_URL = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
+</script>
+<?!= include('app'); ?>
+
+</body>
+</html>

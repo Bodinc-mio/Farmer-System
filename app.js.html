@@ -1,0 +1,539 @@
+<script>
+/* ════════════════════════════════════════════════════════════
+   AgriShop Pro — Application JS  v3.0
+   เพิ่ม: member form ครบถ้วน + farm plots + GPS tag
+   ════════════════════════════════════════════════════════════ */
+'use strict';
+
+const GAS_URL = window.GAS_URL || 'YOUR_WEB_APP_URL_HERE';
+
+let _members  = [], _products = [], _orders = [], _cart = [], _files = [];
+let _currentUser = null;
+let _currentMemberId = null;   // สำหรับ plots modal
+let _plots = [];               // แปลงของสมาชิกที่เปิดอยู่
+
+const CAT_EMOJI = { ปุ๋ย:'🧪', ยาฆ่าแมลง:'🪲', เมล็ดพันธุ์:'🌱', อุปกรณ์:'🔧', อื่นๆ:'📦' };
+const FILE_ICON = { pdf:'📄', image:'🖼️', excel:'📊', other:'📁' };
+const MIME_MAP  = {
+  'application/pdf':'pdf',
+  'image/jpeg':'image','image/png':'image','image/gif':'image','image/webp':'image',
+  'application/vnd.ms-excel':'excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'excel',
+};
+
+const CROP_GROUPS = ['ข้าว','อ้อย','มันสำปะหลัง','ข้าวโพด','ยางพารา','ปาล์มน้ำมัน','ผักและผลไม้','ไม้ผล','พืชสมุนไพร','อื่นๆ'];
+const PROVINCES   = ['กรุงเทพมหานคร','กระบี่','กาญจนบุรี','กาฬสินธุ์','กำแพงเพชร','ขอนแก่น','จันทบุรี','ฉะเชิงเทรา','ชลบุรี','ชัยนาท','ชัยภูมิ','ชุมพร','เชียงราย','เชียงใหม่','ตรัง','ตราด','ตาก','นครนายก','นครปฐม','นครพนม','นครราชสีมา','นครศรีธรรมราช','นครสวรรค์','นนทบุรี','นราธิวาส','น่าน','บึงกาฬ','บุรีรัมย์','ปทุมธานี','ประจวบคีรีขันธ์','ปราจีนบุรี','ปัตตานี','พระนครศรีอยุธยา','พะเยา','พังงา','พัทลุง','พิจิตร','พิษณุโลก','เพชรบุรี','เพชรบูรณ์','แพร่','ภูเก็ต','มหาสารคาม','มุกดาหาร','แม่ฮ่องสอน','ยโสธร','ยะลา','ร้อยเอ็ด','ระนอง','ระยอง','ราชบุรี','ลพบุรี','ลำปาง','ลำพูน','เลย','ศรีสะเกษ','สกลนคร','สงขลา','สตูล','สมุทรปราการ','สมุทรสงคราม','สมุทรสาคร','สระแก้ว','สระบุรี','สิงห์บุรี','สุโขทัย','สุพรรณบุรี','สุราษฎร์ธานี','สุรินทร์','หนองคาย','หนองบัวลำภู','อ่างทอง','อำนาจเจริญ','อุดรธานี','อุตรดิตถ์','อุทัยธานี','อุบลราชธานี'];
+
+// ─────────────────────────────────────────────
+//  API CORE
+// ─────────────────────────────────────────────
+async function api(action, extra={}) {
+  try {
+    const res = await fetch(GAS_URL,{method:'POST',body:JSON.stringify({action,...extra})});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    return await res.json();
+  } catch(e) {
+    toast('❌ เชื่อมต่อ API ล้มเหลว: '+e.message,'error');
+    return {success:false,message:e.message};
+  }
+}
+
+// ─────────────────────────────────────────────
+//  AUTH
+// ─────────────────────────────────────────────
+function loadUserSession() {
+  try { const s=sessionStorage.getItem('agri_user'); if(s) _currentUser=JSON.parse(s); } catch(_){}
+}
+function logout() {
+  if(!confirm('ออกจากระบบ?')) return;
+  try{sessionStorage.removeItem('agri_user');}catch(_){}
+  window.location.href=GAS_URL+'?page=login';
+}
+function renderUserUI() {
+  if(!_currentUser) return;
+  const init=(_currentUser.name||_currentUser.username||'?').charAt(0).toUpperCase();
+  const el=document.getElementById('sidebarUserName');
+  const ri=document.getElementById('sidebarUserRole');
+  const av=document.getElementById('sidebarUserAvatar');
+  if(el) el.textContent=_currentUser.name||_currentUser.username;
+  if(ri) ri.textContent=_currentUser.role||'user';
+  if(av) av.textContent=init;
+}
+
+// ─────────────────────────────────────────────
+//  NAVIGATE
+// ─────────────────────────────────────────────
+const PAGE_META = {
+  dashboard:{title:'แดชบอร์ด',sub:'ภาพรวมระบบ'},
+  pos:{title:'ขายสินค้า (POS)',sub:'จุดขายสินค้าเกษตร'},
+  members:{title:'จัดการสมาชิก',sub:'ข้อมูลเกษตรกรทั้งหมด'},
+  products:{title:'จัดการสินค้า',sub:'คลังสินค้าเกษตร'},
+  orders:{title:'ประวัติออเดอร์',sub:'บันทึกการขายทั้งหมด'},
+  files:{title:'จัดการไฟล์',sub:'PDF · รูปภาพ · Excel'},
+};
+function navigate(page) {
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
+  const pageEl=document.getElementById('page-'+page);
+  const navEl=document.getElementById('nav-'+page);
+  if(pageEl) pageEl.classList.add('active');
+  if(navEl)  navEl.classList.add('active');
+  const meta=PAGE_META[page]||{title:page,sub:''};
+  const te=document.getElementById('pageTitle'); const se=document.getElementById('pageSub');
+  if(te) te.textContent=meta.title; if(se) se.textContent=meta.sub;
+  if(page==='dashboard') loadDashboard();
+  if(page==='pos')       loadPOS();
+  if(page==='members')   loadMembers();
+  if(page==='products')  loadProducts();
+  if(page==='orders')    loadOrders();
+  if(page==='files')     loadFiles();
+}
+
+// ═══════════════════════════════════════════════
+//  DASHBOARD
+// ═══════════════════════════════════════════════
+async function loadDashboard() {
+  const r=await api('getDashboard'); if(!r.success) return;
+  const d=r.data;
+  document.getElementById('statsGrid').innerHTML=`
+    <div class="stat-card green"><div class="stat-card-glow"></div><div class="stat-icon">👥</div>
+      <div class="stat-value">${d.totalMembers}</div><div class="stat-label">สมาชิกทั้งหมด</div>
+      <div class="stat-sub">Active ${d.activeMembers} คน</div></div>
+    <div class="stat-card blue"><div class="stat-card-glow"></div><div class="stat-icon">🌾</div>
+      <div class="stat-value">${Number(d.totalRai||0).toLocaleString()}</div><div class="stat-label">ไร่รวมทั้งหมด</div>
+      <div class="stat-sub">${d.totalPlots||0} แปลงเพาะปลูก</div></div>
+    <div class="stat-card yellow"><div class="stat-card-glow"></div><div class="stat-icon">📋</div>
+      <div class="stat-value">${d.totalOrders}</div><div class="stat-label">ออเดอร์ทั้งหมด</div>
+      <div class="stat-sub">วันนี้ ${d.todayOrders} รายการ</div></div>
+    <div class="stat-card orange"><div class="stat-card-glow"></div><div class="stat-icon">💰</div>
+      <div class="stat-value">${fmtMoney(d.totalRevenue)}</div><div class="stat-label">รายได้รวม</div>
+      <div class="stat-sub">วันนี้ ${fmtMoney(d.todayRevenue)}</div></div>
+  `;
+  const sales=d.salesByDay||{}; const maxVal=Math.max(...Object.values(sales),1);
+  document.getElementById('chartBars').innerHTML=Object.entries(sales).map(([lbl,val])=>`
+    <div class="chart-col">
+      <div class="chart-bar" style="height:${Math.max(4,(val/maxVal)*100)}px" data-val="${fmtMoney(val)}"></div>
+      <div class="chart-label">${lbl}</div>
+    </div>`).join('');
+  const lowEl=document.getElementById('lowStockList');
+  lowEl.innerHTML=(!d.lowStock||d.lowStock.length===0)
+    ?`<div class="empty-state"><div class="empty-icon">✅</div><div class="empty-text">สินค้าเพียงพอทุกรายการ</div></div>`
+    :d.lowStock.map(p=>`<div style="display:flex;justify-content:space-between;align-items:center;padding:9px 14px;border-bottom:1px solid var(--border2)">
+      <div><div style="font-size:13px;font-weight:600">${p.name}</div><div style="font-size:11px;color:var(--text3)">${p.category}</div></div>
+      <span class="badge badge-red">เหลือ ${p.stock} ${p.unit}</span></div>`).join('');
+  const lvl=d.memberLevels||{};
+  document.getElementById('memberLevels').innerHTML=`<div style="display:flex;gap:16px;padding:14px 16px;font-family:var(--mono);font-size:12px;">
+    <span>🥉 Bronze <strong>${lvl.Bronze||0}</strong></span>
+    <span>🥈 Silver <strong>${lvl.Silver||0}</strong></span>
+    <span>🥇 Gold <strong>${lvl.Gold||0}</strong></span>
+  </div>`;
+}
+
+// ═══════════════════════════════════════════════
+//  POS
+// ═══════════════════════════════════════════════
+async function loadPOS() {
+  const [pr,mr]=await Promise.all([api('getProducts'),api('getMembers')]);
+  _products=pr.data||[]; _members=mr.data||[];
+  renderPosProducts(_products);
+  const sel=document.getElementById('posMemberSel');
+  sel.innerHTML='<option value="">👤 ลูกค้าทั่วไป</option>'+
+    _members.filter(m=>m.status==='Active').map(m=>`<option value="${m.id}" data-name="${m.first_name} ${m.last_name}">${m.first_name} ${m.last_name} (${m.member_code})</option>`).join('');
+  sel.onchange=()=>{const o=sel.selectedOptions[0]; document.getElementById('cartMemberLabel').textContent=o.dataset.name||'ลูกค้าทั่วไป';};
+}
+function renderPosProducts(list) {
+  const active=list.filter(p=>p.status==='Active');
+  document.getElementById('posProducts').innerHTML=active.length===0
+    ?`<div class="empty-state" style="grid-column:1/-1"><div class="empty-icon">📦</div><div class="empty-text">ไม่พบสินค้า</div></div>`
+    :active.map(p=>`<div class="prod-card ${Number(p.stock)<=0?'oos':''}" onclick="addToCart('${p.id}')">
+      <div class="prod-emoji">${CAT_EMOJI[p.category]||'📦'}</div>
+      <div class="prod-name">${p.name}</div>
+      <div class="prod-price">฿${fmtMoney(p.price)} / ${p.unit}</div>
+      <div class="prod-stock" style="color:${Number(p.stock)<=5?'var(--orange)':'var(--text3)'}">เหลือ ${p.stock} ${p.unit}</div>
+    </div>`).join('');
+}
+function filterPosProducts(){const q=(document.getElementById('posSearch').value||'').toLowerCase();const cat=document.getElementById('posCatSel').value;renderPosProducts(_products.filter(p=>(!q||p.name.toLowerCase().includes(q))&&(!cat||p.category===cat)));}
+function addToCart(pid){const p=_products.find(x=>x.id===pid);if(!p||Number(p.stock)<=0)return;const ex=_cart.find(c=>c.productID===pid);if(ex){if(ex.qty>=Number(p.stock)){toast('⚠️ สินค้าไม่เพียงพอ','error');return;}ex.qty++;}else{_cart.push({productID:pid,productName:p.name,qty:1,price:Number(p.price),unit:p.unit});}renderCart();}
+function changeQty(idx,delta){const p=_products.find(x=>x.id===_cart[idx].productID);_cart[idx].qty+=delta;if(_cart[idx].qty<=0){_cart.splice(idx,1);}else if(p&&_cart[idx].qty>Number(p.stock)){_cart[idx].qty--;toast('⚠️ สินค้าไม่เพียงพอ','error');}renderCart();}
+function removeFromCart(idx){_cart.splice(idx,1);renderCart();}
+function clearCart(){_cart=[];renderCart();}
+function renderCart(){
+  const wrap=document.getElementById('cartItemsWrap');
+  if(_cart.length===0){wrap.innerHTML=`<div class="empty-state"><div class="empty-icon">🛒</div><div class="empty-text">ยังไม่มีสินค้า</div></div>`;document.getElementById('cartCount').textContent='0 รายการ';document.getElementById('cartTotal').textContent='฿0.00';return;}
+  const total=_cart.reduce((s,c)=>s+c.qty*c.price,0);
+  wrap.innerHTML=_cart.map((c,i)=>`<div class="cart-item"><div class="cart-item-info"><div class="cart-item-name">${c.productName}</div><div class="cart-item-price">฿${fmtMoney(c.price)} × ${c.qty} = <strong>฿${fmtMoney(c.qty*c.price)}</strong></div></div><div class="qty-ctrl"><button class="qty-btn" onclick="changeQty(${i},-1)">−</button><span class="qty-num">${c.qty}</span><button class="qty-btn" onclick="changeQty(${i},1)">+</button><button class="qty-btn qty-del" onclick="removeFromCart(${i})">✕</button></div></div>`).join('');
+  document.getElementById('cartCount').textContent=_cart.length+' รายการ';
+  document.getElementById('cartTotal').textContent='฿'+fmtMoney(total);
+}
+async function checkout(){
+  if(_cart.length===0){toast('⚠️ กรุณาเพิ่มสินค้า','error');return;}
+  const sel=document.getElementById('posMemberSel');
+  const memberID=sel.value; const memberName=sel.value?sel.selectedOptions[0].dataset.name:'ลูกค้าทั่วไป';
+  const btn=document.getElementById('checkoutBtn'); btn.disabled=true; btn.textContent='⏳ กำลังบันทึก...';
+  const r=await api('createOrder',{data:{memberID,memberName,items:_cart,payMethod:document.getElementById('posPaySel').value}});
+  btn.disabled=false; btn.textContent='✅ ชำระเงิน';
+  if(!r.success){toast('❌ '+r.message,'error');return;}
+  toast('✅ ชำระเงินสำเร็จ! '+r.orderCode,'success');
+  showReceipt({orderID:r.orderCode,memberName,items:[..._cart],total:r.total,points:r.points,payMethod:document.getElementById('posPaySel').value});
+  clearCart(); loadPOS();
+}
+function showReceipt(d){
+  const now=new Date().toLocaleString('th-TH');
+  document.getElementById('receiptContent').innerHTML=`<div class="receipt"><div class="receipt-header"><div class="receipt-logo">🌾</div><div class="receipt-shop">AgriShop Pro</div><div class="receipt-meta">${now}</div><div class="receipt-meta">${d.orderID}</div></div><div class="receipt-items">${d.items.map(i=>`<div class="receipt-item"><span>${i.productName} ×${i.qty}</span><span>฿${fmtMoney(i.qty*i.price)}</span></div>`).join('')}</div><div class="receipt-total-row"><span>ชำระด้วย</span><span>${d.payMethod}</span></div><div class="receipt-total-row"><span>ลูกค้า</span><span>${d.memberName}</span></div><div class="receipt-total-row big"><span>ยอดรวม</span><span>฿${fmtMoney(d.total)}</span></div>${d.points?`<div class="receipt-points">⭐ แต้ม: +${d.points} คะแนน</div>`:''}<div class="receipt-footer">ขอบคุณที่ใช้บริการ 🙏</div></div>`;
+  openModal('receiptModal');
+}
+function printReceipt(){window.print();}
+
+// ═══════════════════════════════════════════════
+//  MEMBERS — LIST & TABLE
+// ═══════════════════════════════════════════════
+async function loadMembers() {
+  document.getElementById('membersTableWrap').innerHTML=loading();
+  const r=await api('getMembers'); _members=r.data||[]; renderMembersTable(_members);
+}
+function renderMembersTable(list) {
+  const wrap=document.getElementById('membersTableWrap');
+  if(!list||list.length===0){wrap.innerHTML=`<div class="empty-state"><div class="empty-icon">👥</div><div class="empty-text">ยังไม่มีสมาชิก</div></div>`;return;}
+  const LVL={Gold:'🥇',Silver:'🥈',Bronze:'🥉'};
+  const rows=list.map(m=>`<tr>
+    <td>
+      <div style="font-weight:600">${m.first_name||''} ${m.last_name||''}</div>
+      <div style="font-size:10px;color:var(--text3);font-family:var(--mono)">${m.member_code||''}</div>
+      ${m.national_id?`<div style="font-size:10px;color:var(--text3)">🪪 ${m.national_id}</div>`:''}
+    </td>
+    <td>
+      <div>${m.gender||'—'} ${m.age?`· อายุ ${m.age} ปี`:''}</div>
+      <div style="font-size:11px;color:var(--text3)">${m.phone||'—'}</div>
+    </td>
+    <td style="font-size:12px;color:var(--text2)">
+      <div>${m.subdistrict||''}${m.district?` · ${m.district}`:''}</div>
+      <div style="font-weight:600">${m.province||'—'}</div>
+    </td>
+    <td>
+      <div style="font-weight:600;color:var(--green)">${m.crop_group||'—'}</div>
+      <div style="font-size:11px;color:var(--text3)">${m.total_rai||0} ไร่</div>
+    </td>
+    <td><span style="font-weight:700">${LVL[m.level]||'🥉'} ${m.level||'Bronze'}</span><br><span style="font-family:var(--mono);font-size:11px;color:var(--yellow)">${m.points||0} pts</span></td>
+    <td><span class="badge ${m.status==='Active'?'badge-green':'badge-gray'}">${m.status}</span></td>
+    <td>
+      <div style="display:flex;gap:4px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-sm" onclick='openEditMember(${safeJSON(m)})'>✏️</button>
+        <button class="btn btn-secondary btn-sm" onclick="openPlotsModal('${m.id}','${m.first_name} ${m.last_name}')">🗺️</button>
+        <button class="btn btn-secondary btn-sm" onclick="openMemberFiles('${m.id}','${m.first_name} ${m.last_name}')">📂</button>
+        <button class="btn btn-danger btn-sm"    onclick="confirmDelete('member','${m.id}','${m.first_name} ${m.last_name}')">🗑️</button>
+      </div>
+    </td>
+  </tr>`).join('');
+  wrap.innerHTML=`<table><thead><tr>
+    <th>ชื่อ-นามสกุล</th><th>เพศ / เบอร์</th><th>ที่อยู่</th>
+    <th>กลุ่มพืช / ไร่</th><th>ระดับ</th><th>สถานะ</th><th>จัดการ</th>
+  </tr></thead><tbody>${rows}</tbody></table>`;
+}
+function filterMembers(){
+  const q=(document.getElementById('memberSearch').value||'').toLowerCase();
+  renderMembersTable(_members.filter(m=>(m.first_name+' '+m.last_name).toLowerCase().includes(q)||(m.phone||'').includes(q)||(m.national_id||'').includes(q)||(m.province||'').toLowerCase().includes(q)||(m.member_code||'').toLowerCase().includes(q)));
+}
+
+// ═══════════════════════════════════════════════
+//  MEMBER MODAL — FORM (ครบถ้วน)
+// ═══════════════════════════════════════════════
+function openAddMember() {
+  document.getElementById('memberFormTitle').textContent='➕ เพิ่มสมาชิกใหม่';
+  ['mfID','mfFirstName','mfLastName','mfNationalID','mfAge','mfPhone','mfEmail',
+   'mfAddressDetail','mfSubdistrict','mfDistrict','mfTotalRai','mfNote']
+    .forEach(id=>{const el=document.getElementById(id);if(el)el.value='';});
+  const gs=document.getElementById('mfGender'); if(gs) gs.value='ชาย';
+  const cp=document.getElementById('mfCropGroup'); if(cp) cp.value='';
+  const pv=document.getElementById('mfProvince'); if(pv) pv.value='';
+  const st=document.getElementById('mfStatus'); if(st) st.value='Active';
+  document.getElementById('mfPoints').value='0';
+  openModal('memberModal');
+}
+function openEditMember(m) {
+  document.getElementById('memberFormTitle').textContent='✏️ แก้ไขข้อมูลสมาชิก';
+  document.getElementById('mfID').value           = m.id||'';
+  document.getElementById('mfFirstName').value    = m.first_name||'';
+  document.getElementById('mfLastName').value     = m.last_name||'';
+  document.getElementById('mfNationalID').value   = m.national_id||'';
+  document.getElementById('mfGender').value       = m.gender||'ชาย';
+  document.getElementById('mfAge').value          = m.age||'';
+  document.getElementById('mfPhone').value        = m.phone||'';
+  document.getElementById('mfEmail').value        = m.email||'';
+  document.getElementById('mfAddressDetail').value= m.address_detail||'';
+  document.getElementById('mfSubdistrict').value  = m.subdistrict||'';
+  document.getElementById('mfDistrict').value     = m.district||'';
+  document.getElementById('mfProvince').value     = m.province||'';
+  document.getElementById('mfCropGroup').value    = m.crop_group||'';
+  document.getElementById('mfTotalRai').value     = m.total_rai||'0';
+  document.getElementById('mfPoints').value       = m.points||0;
+  document.getElementById('mfStatus').value       = m.status||'Active';
+  openModal('memberModal');
+}
+async function saveMember() {
+  const id        = document.getElementById('mfID').value;
+  const firstName = document.getElementById('mfFirstName').value.trim();
+  const lastName  = document.getElementById('mfLastName').value.trim();
+  const phone     = document.getElementById('mfPhone').value.trim();
+  if(!firstName){ toast('⚠️ กรุณากรอกชื่อ','error'); return; }
+  if(!lastName){  toast('⚠️ กรุณากรอกนามสกุล','error'); return; }
+  if(!phone){     toast('⚠️ กรุณากรอกเบอร์โทร','error'); return; }
+
+  const nationalId = document.getElementById('mfNationalID').value.trim();
+  if(nationalId && !/^\d{13}$/.test(nationalId)){ toast('⚠️ เลขบัตรประชาชนต้องมี 13 หลัก','error'); return; }
+
+  const btn=document.getElementById('memberSaveBtn'); btn.disabled=true;
+  const payload = {
+    first_name:     firstName,
+    last_name:      lastName,
+    national_id:    nationalId||null,
+    gender:         document.getElementById('mfGender').value,
+    age:            document.getElementById('mfAge').value||null,
+    phone,
+    email:          document.getElementById('mfEmail').value,
+    address_detail: document.getElementById('mfAddressDetail').value,
+    subdistrict:    document.getElementById('mfSubdistrict').value,
+    district:       document.getElementById('mfDistrict').value,
+    province:       document.getElementById('mfProvince').value,
+    crop_group:     document.getElementById('mfCropGroup').value,
+    total_rai:      document.getElementById('mfTotalRai').value||0,
+    points:         document.getElementById('mfPoints').value||0,
+    status:         document.getElementById('mfStatus').value,
+  };
+  const r=id ? await api('updateMember',{data:{id,...payload}}) : await api('addMember',{data:payload});
+  btn.disabled=false;
+  toast(r.success?'✅ '+r.message:'❌ '+r.message,r.success?'success':'error');
+  if(r.success){closeModal('memberModal');loadMembers();}
+}
+
+// ═══════════════════════════════════════════════
+//  FARM PLOTS MODAL (แปลงเพาะปลูก + GPS)
+// ═══════════════════════════════════════════════
+async function openPlotsModal(memberId, memberName) {
+  _currentMemberId = memberId;
+  document.getElementById('plotsModalTitle').textContent = `🗺️ แปลงเพาะปลูก — ${memberName}`;
+  document.getElementById('plotsContent').innerHTML = loading();
+  openModal('plotsModal');
+  await refreshPlots();
+}
+async function refreshPlots() {
+  const r = await api('getPlots',{memberId:_currentMemberId});
+  _plots = r.data||[];
+  renderPlotsTable(_plots);
+}
+function renderPlotsTable(list) {
+  const wrap = document.getElementById('plotsContent');
+  const addBtn = `<div style="padding:12px 16px;border-bottom:1px solid var(--border2)">
+    <button class="btn btn-primary btn-sm" onclick="openAddPlot()">➕ เพิ่มแปลงใหม่</button>
+    <span style="margin-left:12px;font-size:12px;color:var(--text3)">รวม ${list.length} แปลง · ${list.reduce((s,p)=>s+(Number(p.area_rai)||0),0).toFixed(2)} ไร่</span>
+  </div>`;
+  if(list.length===0){
+    wrap.innerHTML=addBtn+`<div class="empty-state"><div class="empty-icon">🌾</div><div class="empty-text">ยังไม่มีแปลงเพาะปลูก</div></div>`;
+    return;
+  }
+  const rows = list.map(p=>`<tr>
+    <td style="font-family:var(--mono);font-weight:700;color:var(--green)">แปลง ${p.plot_no}</td>
+    <td>
+      <div style="font-weight:600">${p.plot_name||`แปลงที่ ${p.plot_no}`}</div>
+      <div style="font-size:11px;color:var(--text3)">${p.crop_type||'—'}</div>
+    </td>
+    <td style="font-family:var(--mono)">${p.area_rai||0} ไร่</td>
+    <td>
+      ${p.gps_lat && p.gps_lng
+        ? `<div style="font-size:11px;font-family:var(--mono);color:var(--blue)">
+             📍 ${Number(p.gps_lat).toFixed(6)}, ${Number(p.gps_lng).toFixed(6)}
+           </div>
+           <div style="font-size:10px;color:var(--text3)">${p.gps_label||''}</div>
+           <a href="https://www.google.com/maps?q=${p.gps_lat},${p.gps_lng}" target="_blank"
+              style="font-size:10px;color:var(--green)">เปิด Google Maps ↗</a>`
+        : `<span style="font-size:11px;color:var(--text3)">ยังไม่มี GPS</span>`
+      }
+    </td>
+    <td style="font-size:11px;color:var(--text3)">${p.note||'—'}</td>
+    <td>
+      <div style="display:flex;gap:4px">
+        <button class="btn btn-secondary btn-sm" onclick='openEditPlot(${safeJSON(p)})'>✏️</button>
+        <button class="btn btn-danger btn-sm"    onclick="deletePlotConfirm('${p.id}',${p.plot_no})">🗑️</button>
+      </div>
+    </td>
+  </tr>`).join('');
+  wrap.innerHTML=addBtn+`<table><thead><tr>
+    <th>แปลง</th><th>ชื่อแปลง / พืช</th><th>ขนาด</th><th>GPS Coordinates</th><th>หมายเหตุ</th><th>จัดการ</th>
+  </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function openAddPlot() {
+  document.getElementById('plotFormTitle').textContent = '➕ เพิ่มแปลงใหม่';
+  document.getElementById('pfPlotID').value   = '';
+  document.getElementById('pfPlotNo').value   = (_plots.length+1).toString();
+  document.getElementById('pfPlotName').value = '';
+  document.getElementById('pfAreaRai').value  = '';
+  document.getElementById('pfCropType').value = '';
+  document.getElementById('pfGpsLat').value   = '';
+  document.getElementById('pfGpsLng').value   = '';
+  document.getElementById('pfGpsLabel').value = '';
+  document.getElementById('pfPlotNote').value = '';
+  document.getElementById('gpsStatus').textContent = '';
+  openModal('plotFormModal');
+}
+function openEditPlot(p) {
+  document.getElementById('plotFormTitle').textContent = '✏️ แก้ไขแปลง';
+  document.getElementById('pfPlotID').value   = p.id;
+  document.getElementById('pfPlotNo').value   = p.plot_no;
+  document.getElementById('pfPlotName').value = p.plot_name||'';
+  document.getElementById('pfAreaRai').value  = p.area_rai||'';
+  document.getElementById('pfCropType').value = p.crop_type||'';
+  document.getElementById('pfGpsLat').value   = p.gps_lat||'';
+  document.getElementById('pfGpsLng').value   = p.gps_lng||'';
+  document.getElementById('pfGpsLabel').value = p.gps_label||'';
+  document.getElementById('pfPlotNote').value = p.note||'';
+  document.getElementById('gpsStatus').textContent = p.gps_lat?'📍 มี GPS แล้ว':'';
+  openModal('plotFormModal');
+}
+
+// GPS — ดึงพิกัดจาก browser
+function getMyGPS() {
+  const statusEl = document.getElementById('gpsStatus');
+  if(!navigator.geolocation){ statusEl.textContent='❌ Browser ไม่รองรับ GPS'; return; }
+  statusEl.textContent = '⏳ กำลังระบุพิกัด...';
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      document.getElementById('pfGpsLat').value = pos.coords.latitude.toFixed(7);
+      document.getElementById('pfGpsLng').value = pos.coords.longitude.toFixed(7);
+      statusEl.innerHTML = `✅ ได้พิกัดแล้ว — ความแม่นยำ ±${Math.round(pos.coords.accuracy)} เมตร
+        <br><a href="https://www.google.com/maps?q=${pos.coords.latitude},${pos.coords.longitude}" target="_blank" style="color:var(--green);font-size:11px">เปิด Google Maps ↗</a>`;
+    },
+    err => {
+      statusEl.textContent = '❌ ไม่สามารถระบุพิกัดได้: '+(err.message||err.code);
+    },
+    { enableHighAccuracy:true, timeout:15000 }
+  );
+}
+
+async function savePlot() {
+  const id      = document.getElementById('pfPlotID').value;
+  const plotNo  = document.getElementById('pfPlotNo').value;
+  const areaRai = document.getElementById('pfAreaRai').value;
+  if(!plotNo){ toast('⚠️ กรุณากรอกลำดับแปลง','error'); return; }
+
+  const btn=document.getElementById('plotSaveBtn'); btn.disabled=true;
+  const payload = {
+    member_id:  _currentMemberId,
+    plot_no:    plotNo,
+    plot_name:  document.getElementById('pfPlotName').value,
+    area_rai:   areaRai||0,
+    crop_type:  document.getElementById('pfCropType').value,
+    gps_lat:    document.getElementById('pfGpsLat').value||null,
+    gps_lng:    document.getElementById('pfGpsLng').value||null,
+    gps_label:  document.getElementById('pfGpsLabel').value,
+    note:       document.getElementById('pfPlotNote').value,
+  };
+  const r = id ? await api('updatePlot',{data:{id,...payload}}) : await api('addPlot',{data:payload});
+  btn.disabled=false;
+  toast(r.success?'✅ '+r.message:'❌ '+r.message,r.success?'success':'error');
+  if(r.success){ closeModal('plotFormModal'); await refreshPlots(); }
+}
+
+async function deletePlotConfirm(id, plotNo) {
+  if(!confirm(`⚠️ ลบแปลงที่ ${plotNo}?`)) return;
+  const r=await api('deletePlot',{id});
+  toast(r.success?'✅ ลบแปลงแล้ว':'❌ '+r.message,r.success?'success':'error');
+  if(r.success) await refreshPlots();
+}
+
+// ═══════════════════════════════════════════════
+//  PRODUCTS
+// ═══════════════════════════════════════════════
+async function loadProducts(){document.getElementById('productsTableWrap').innerHTML=loading();const r=await api('getProducts');_products=r.data||[];renderProductsTable(_products);}
+function renderProductsTable(list){
+  const wrap=document.getElementById('productsTableWrap');
+  if(!list||list.length===0){wrap.innerHTML=`<div class="empty-state"><div class="empty-icon">🌿</div><div class="empty-text">ยังไม่มีสินค้า</div></div>`;return;}
+  const rows=list.map(p=>`<tr>
+    <td><div style="font-weight:600">${CAT_EMOJI[p.category]||'📦'} ${p.name}</div><div style="font-size:10px;color:var(--text3);font-family:var(--mono)">${p.product_code||p.id}</div></td>
+    <td><span class="badge badge-blue">${p.category}</span></td>
+    <td style="font-family:var(--mono);color:var(--green)">฿${fmtMoney(p.price)}</td>
+    <td style="font-size:12px">${p.unit}</td>
+    <td><span style="font-family:var(--mono);color:${Number(p.stock)<=5?'var(--orange)':Number(p.stock)<=0?'var(--red)':'var(--text)'}">${p.stock}</span></td>
+    <td style="font-size:12px;color:var(--text2);max-width:160px;overflow:hidden;text-overflow:ellipsis">${p.description||'—'}</td>
+    <td><span class="badge ${p.status==='Active'?'badge-green':'badge-gray'}">${p.status}</span></td>
+    <td><div style="display:flex;gap:5px">
+      <button class="btn btn-secondary btn-sm" onclick='openEditProduct(${safeJSON(p)})'>✏️</button>
+      <button class="btn btn-danger btn-sm" onclick="confirmDelete('product','${p.id}','${p.name}')">🗑️</button>
+    </div></td>
+  </tr>`).join('');
+  wrap.innerHTML=`<table><thead><tr><th>ชื่อสินค้า</th><th>หมวด</th><th>ราคา</th><th>หน่วย</th><th>สต็อก</th><th>รายละเอียด</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function filterProducts(){const q=(document.getElementById('productSearch').value||'').toLowerCase();renderProductsTable(_products.filter(p=>p.name.toLowerCase().includes(q)||(p.category||'').toLowerCase().includes(q)));}
+function openAddProduct(){document.getElementById('productFormTitle').textContent='➕ เพิ่มสินค้าใหม่';['pfID','pfName','pfUnit','pfPrice','pfStock','pfDesc'].forEach(id=>document.getElementById(id).value='');document.getElementById('pfCat').value='ปุ๋ย';document.getElementById('pfStatus').value='Active';openModal('productModal');}
+function openEditProduct(p){document.getElementById('productFormTitle').textContent='✏️ แก้ไขสินค้า';document.getElementById('pfID').value=p.id;document.getElementById('pfName').value=p.name;document.getElementById('pfCat').value=p.category;document.getElementById('pfUnit').value=p.unit;document.getElementById('pfPrice').value=p.price;document.getElementById('pfStock').value=p.stock;document.getElementById('pfDesc').value=p.description||'';document.getElementById('pfStatus').value=p.status||'Active';openModal('productModal');}
+async function saveProduct(){const id=document.getElementById('pfID').value;const name=document.getElementById('pfName').value.trim();const price=document.getElementById('pfPrice').value;if(!name){toast('⚠️ กรุณากรอกชื่อสินค้า','error');return;}if(!price){toast('⚠️ กรุณากรอกราคา','error');return;}const btn=document.getElementById('productSaveBtn');btn.disabled=true;const r=id?await api('updateProduct',{data:{id,name,category:document.getElementById('pfCat').value,unit:document.getElementById('pfUnit').value,price,stock:document.getElementById('pfStock').value,description:document.getElementById('pfDesc').value,status:document.getElementById('pfStatus').value}}):await api('addProduct',{data:{name,category:document.getElementById('pfCat').value,unit:document.getElementById('pfUnit').value,price,stock:document.getElementById('pfStock').value,description:document.getElementById('pfDesc').value}});btn.disabled=false;toast(r.success?'✅ '+r.message:'❌ '+r.message,r.success?'success':'error');if(r.success){closeModal('productModal');loadProducts();}}
+
+// ═══════════════════════════════════════════════
+//  ORDERS
+// ═══════════════════════════════════════════════
+async function loadOrders(){document.getElementById('ordersTableWrap').innerHTML=loading();const r=await api('getOrders');_orders=r.data||[];renderOrdersTable(_orders);}
+function renderOrdersTable(list){
+  const wrap=document.getElementById('ordersTableWrap');
+  if(!list||list.length===0){wrap.innerHTML=`<div class="empty-state"><div class="empty-icon">📋</div><div class="empty-text">ยังไม่มีออเดอร์</div></div>`;return;}
+  const SB={Completed:'badge-green',Pending:'badge-yellow',Cancelled:'badge-red'};
+  const rows=list.map(o=>`<tr>
+    <td><span style="font-family:var(--mono);font-size:11px;color:var(--green)">${o.order_code||o.id}</span></td>
+    <td style="font-weight:500">${o.member_name}</td>
+    <td style="font-size:11px;color:var(--text2)">${(o.order_date||'').substring(0,16)}</td>
+    <td style="font-family:var(--mono);color:var(--yellow);font-weight:700">฿${fmtMoney(o.total)}</td>
+    <td><span class="badge badge-purple" style="font-size:10px">+${o.points_earned||0} pts</span></td>
+    <td style="font-size:12px">${o.pay_method}</td>
+    <td><span class="badge ${SB[o.status]||'badge-gray'}">${o.status}</span></td>
+    <td><button class="btn btn-secondary btn-sm" onclick="viewOrder('${o.id}')">👁️ ดู</button></td>
+  </tr>`).join('');
+  wrap.innerHTML=`<table><thead><tr><th>OrderCode</th><th>ลูกค้า</th><th>วันที่</th><th>ยอด</th><th>คะแนน</th><th>ชำระ</th><th>สถานะ</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+async function viewOrder(orderID){const o=_orders.find(x=>x.id===orderID);const ir=await api('getOrderItems',{orderId:orderID});const items=ir.data||[];document.getElementById('orderDetailTitle').textContent='ออเดอร์: '+(o.order_code||orderID);document.getElementById('orderDetailBody').innerHTML=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px"><div><div style="font-size:10px;color:var(--text3);text-transform:uppercase;margin-bottom:3px">ลูกค้า</div><div style="font-weight:600">${o.member_name}</div></div><div><div style="font-size:10px;color:var(--text3);text-transform:uppercase;margin-bottom:3px">วันที่</div><div>${(o.order_date||'').substring(0,16)}</div></div><div><div style="font-size:10px;color:var(--text3);text-transform:uppercase;margin-bottom:3px">ชำระ</div><div>${o.pay_method}</div></div><div><div style="font-size:10px;color:var(--text3);text-transform:uppercase;margin-bottom:3px">สถานะ</div><select onchange="updateOrderStatus('${orderID}',this.value)" style="background:var(--bg2);border:1px solid var(--border);border-radius:6px;padding:5px 9px;color:var(--text);font-size:12px;outline:none"><option ${o.status==='Completed'?'selected':''}>Completed</option><option ${o.status==='Pending'?'selected':''}>Pending</option><option ${o.status==='Cancelled'?'selected':''}>Cancelled</option></select></div></div><table><thead><tr><th>สินค้า</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>รวม</th></tr></thead><tbody>${items.map(i=>`<tr><td>${i.product_name}</td><td style="font-family:var(--mono)">${i.qty}</td><td style="font-family:var(--mono)">฿${fmtMoney(i.price)}</td><td style="font-family:var(--mono);color:var(--yellow)">฿${fmtMoney(i.subtotal)}</td></tr>`).join('')}</tbody></table><div style="text-align:right;margin-top:14px"><div style="font-size:16px;font-weight:800;color:var(--green)">ยอดรวม: ฿${fmtMoney(o.total)}</div>${o.points_earned?`<div style="font-size:11px;color:var(--yellow);margin-top:4px">⭐ แต้ม: +${o.points_earned} คะแนน</div>`:''}</div>`;openModal('orderDetailModal');}
+async function updateOrderStatus(id,status){const r=await api('updateOrderStatus',{id,status});toast(r.success?'✅ อัปเดตสถานะแล้ว':'❌ '+r.message,r.success?'success':'error');if(r.success)loadOrders();}
+
+// ═══════════════════════════════════════════════
+//  FILES
+// ═══════════════════════════════════════════════
+async function loadFiles(memberId,fileType){const wrap=document.getElementById('filesTableWrap');if(wrap)wrap.innerHTML=loading();const r=await api('getFiles',{memberId:memberId||'',fileType:fileType||''});_files=r.data||[];renderFilesTable(_files);}
+function renderFilesTable(list){const wrap=document.getElementById('filesTableWrap');if(!wrap)return;if(!list||list.length===0){wrap.innerHTML=`<div class="empty-state"><div class="empty-icon">📁</div><div class="empty-text">ยังไม่มีไฟล์</div></div>`;return;}const rows=list.map(f=>`<tr><td><span style="font-size:18px">${FILE_ICON[f.file_type]||'📁'}</span><span style="margin-left:8px;font-weight:600">${f.file_name}</span></td><td><span class="badge badge-blue" style="text-transform:uppercase">${f.file_type||'other'}</span></td><td style="font-size:12px;color:var(--text2)">${f.owner_name||'—'}</td><td style="font-family:var(--mono);font-size:11px;color:var(--text3)">${fmtBytes(f.file_size)}</td><td style="font-size:11px;color:var(--text3)">${(f.created_at||'').substring(0,10)}</td><td><div style="display:flex;gap:5px"><a class="btn btn-secondary btn-sm" href="${f.drive_url}" target="_blank">👁️ เปิด</a><button class="btn btn-danger btn-sm" onclick="deleteFileConfirm('${f.drive_file_id}','${f.id}','${f.file_name}')">🗑️</button></div></td></tr>`).join('');wrap.innerHTML=`<table><thead><tr><th>ชื่อไฟล์</th><th>ประเภท</th><th>เจ้าของ</th><th>ขนาด</th><th>วันที่</th><th>จัดการ</th></tr></thead><tbody>${rows}</tbody></table>`;}
+function filterFiles(){const ft=document.getElementById('fileTypeFilter').value;const q=(document.getElementById('fileSearch').value||'').toLowerCase();renderFilesTable(_files.filter(f=>(!ft||f.file_type===ft)&&(!q||f.file_name.toLowerCase().includes(q)||(f.owner_name||'').toLowerCase().includes(q))));}
+async function deleteFileConfirm(driveFileId,metaId,fileName){if(!confirm(`⚠️ ลบไฟล์ "${fileName}"?`))return;const r=await api('deleteFile',{fileId:driveFileId,metaId});toast(r.success?'✅ ลบไฟล์สำเร็จ':'❌ '+r.message,r.success?'success':'error');if(r.success)loadFiles();}
+async function openMemberFiles(memberId,memberName){document.getElementById('memberFilesTitle').textContent=`📂 ไฟล์ของ ${memberName}`;document.getElementById('memberFilesContent').innerHTML=loading();openModal('memberFilesModal');const r=await api('getFiles',{memberId,fileType:''});const files=r.data||[];document.getElementById('memberFilesContent').innerHTML=files.length===0?`<div class="empty-state"><div class="empty-icon">📁</div><div class="empty-text">ไม่มีไฟล์</div></div>`:files.map(f=>`<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--border2)"><div style="display:flex;align-items:center;gap:10px"><span style="font-size:20px">${FILE_ICON[f.file_type]||'📁'}</span><div><div style="font-size:13px;font-weight:600">${f.file_name}</div><div style="font-size:11px;color:var(--text3)">${(f.created_at||'').substring(0,10)} · ${fmtBytes(f.file_size)}</div></div></div><a class="btn btn-secondary btn-sm" href="${f.drive_url}" target="_blank">เปิด</a></div>`).join('');document.getElementById('memberFilesUploadBtn').onclick=()=>openUploadForMember(memberId,memberName);}
+
+let _uploadContext={memberId:null,ownerName:null};
+function openUploadModal(){_uploadContext={memberId:null,ownerName:null};document.getElementById('uploadModalTitle').textContent='📤 อัปโหลดไฟล์';document.getElementById('uploadMemberSel').value='';document.getElementById('uploadFile').value='';document.getElementById('uploadPreview').innerHTML='';openModal('uploadModal');}
+function openUploadForMember(memberId,memberName){_uploadContext={memberId,ownerName:memberName};document.getElementById('uploadModalTitle').textContent=`📤 อัปโหลดให้ ${memberName}`;document.getElementById('uploadFile').value='';document.getElementById('uploadPreview').innerHTML='';openModal('uploadModal');}
+function previewUploadFile(){const file=document.getElementById('uploadFile').files[0];const prev=document.getElementById('uploadPreview');if(!file){prev.innerHTML='';return;}const type=MIME_MAP[file.type]||'other';prev.innerHTML=`<div style="padding:10px;background:var(--bg2);border-radius:8px;font-size:12px;">${FILE_ICON[type]} <strong>${file.name}</strong><br><span style="color:var(--text3)">ประเภท: ${type} · ขนาด: ${fmtBytes(file.size)}</span></div>`;}
+async function doUploadFile(){const fileInput=document.getElementById('uploadFile');const file=fileInput.files[0];if(!file){toast('⚠️ กรุณาเลือกไฟล์','error');return;}const memberSelEl=document.getElementById('uploadMemberSel');const memberId=_uploadContext.memberId||memberSelEl.value;const memberObj=_members.find(m=>m.id===memberId);const ownerName=_uploadContext.ownerName||(memberObj?memberObj.first_name+' '+memberObj.last_name:null);const fileType=MIME_MAP[file.type]||'other';const btn=document.getElementById('uploadBtn');btn.disabled=true;btn.textContent='⏳ กำลังอัปโหลด...';try{const base64=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=e=>res(e.target.result.split(',')[1]);reader.onerror=rej;reader.readAsDataURL(file);});const r=await api('uploadFile',{data:{base64,fileName:file.name,mimeType:file.type,fileType,ownerId:memberId||null,ownerType:memberId?'member':null,ownerName:ownerName||null,uploadedBy:_currentUser?(_currentUser.username||_currentUser.name):'unknown'}});if(r.success){toast('✅ อัปโหลดสำเร็จ!','success');closeModal('uploadModal');loadFiles();}else{toast('❌ '+r.message,'error');}}catch(e){toast('❌ '+e.message,'error');}btn.disabled=false;btn.textContent='📤 อัปโหลด';}
+
+// ═══════════════════════════════════════════════
+//  DELETE CONFIRM
+// ═══════════════════════════════════════════════
+async function confirmDelete(type,id,name){if(!confirm(`⚠️ ยืนยันการลบ "${name}" ?`))return;const r=await api(type==='member'?'deleteMember':'deleteProduct',{id});toast(r.success?'✅ '+r.message:'❌ '+r.message,r.success?'success':'error');if(r.success){if(type==='member')loadMembers();else loadProducts();}}
+
+// ═══════════════════════════════════════════════
+//  MODAL HELPERS
+// ═══════════════════════════════════════════════
+function openModal(id){document.getElementById(id).classList.add('show');}
+function closeModal(id){document.getElementById(id).classList.remove('show');}
+document.addEventListener('click',e=>{if(e.target.classList.contains('modal-overlay'))e.target.classList.remove('show');});
+
+// ═══════════════════════════════════════════════
+//  TOAST / UTILS
+// ═══════════════════════════════════════════════
+function toast(msg,type='success'){const c=document.getElementById('toastContainer');if(!c)return;const t=document.createElement('div');t.className=`toast ${type}`;t.textContent=msg;c.appendChild(t);setTimeout(()=>{t.style.opacity='0';t.style.transform='translateX(20px)';t.style.transition='0.3s';setTimeout(()=>t.remove(),300);},3200);}
+function fmtMoney(n){return Number(n||0).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function fmtBytes(n){if(!n)return'—';if(n<1024)return n+' B';if(n<1024*1024)return(n/1024).toFixed(1)+' KB';return(n/(1024*1024)).toFixed(1)+' MB';}
+function safeJSON(obj){return JSON.stringify(obj).replace(/'/g,'&#39;').replace(/"/g,'&quot;');}
+function loading(){return`<div class="loading-state"><div class="spinner"></div> กำลังโหลดข้อมูล...</div>`;}
+
+// ═══════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════
+window.addEventListener('DOMContentLoaded',()=>{
+  loadUserSession(); renderUserUI();
+  // populate member select in upload modal
+  const mSel=document.getElementById('uploadMemberSel');
+  if(mSel){api('getMembers').then(r=>{const ms=r.data||[];mSel.innerHTML='<option value="">— ไม่ระบุสมาชิก —</option>'+ms.map(m=>`<option value="${m.id}">${m.first_name} ${m.last_name} (${m.member_code||''})</option>`).join('');});}
+  navigate('dashboard');
+});
+</script>
